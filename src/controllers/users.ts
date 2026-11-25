@@ -1,8 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { Not } from 'typeorm';
 import * as yup from 'yup';
-// biblioteca para criptografar senhas
-import bcrypt from 'bcryptjs';
 import { AppDataSource } from '../data-source';
 import { Users } from '../entity/users';
 import { Situations } from '../entity/situations';
@@ -83,8 +81,11 @@ router.get('/:id', async (request: Request, response: Response) => {
 });
 
 // Cadastrar um novo usuário
-// POST /users   body: { "name": "...", "email": "...", "password": "...", "situationId": 1 }
-router.post('/', async (request: Request, response: Response) => {
+// body: { "name": "...", "email": "...", "password": "...", "situationId": 1 }
+// A mesma função atende duas rotas, para as regras nunca ficarem diferentes:
+//   POST /users     -> restrita (exige token): cadastro feito por quem já está logado
+//   POST /new-user  -> pública (controller auth): cadastro de novo usuário pela tela de login
+export async function createUser(request: Request, response: Response) {
   try {
     // aceita apenas os campos permitidos (nunca o id enviado pelo cliente);
     // a senha só é aceita no cadastro
@@ -133,9 +134,8 @@ router.post('/', async (request: Request, response: Response) => {
       return response.status(400).json({ message: situationError });
     }
 
-    // criptografa a senha antes de gravar (custo 10)
-    data.password = await bcrypt.hash(data.password as string, 10);
-
+    // a senha vai em texto puro: a entidade criptografa sozinha antes de gravar
+    // (@BeforeInsert). Por isso o create(): o hook só roda em objetos da entidade
     const newUser = userRepository.create(data);
 
     await userRepository.save(newUser);
@@ -155,7 +155,10 @@ router.post('/', async (request: Request, response: Response) => {
 
     return handleError(response, error, 'Erro ao cadastrar usuário');
   }
-});
+}
+
+// POST /users — rota restrita: exige token (cabeçalho Authorization: Bearer <token>)
+router.post('/', verifyToken, createUser);
 
 // Atualizar um usuário já cadastrado
 // PUT /users/:id   body: { "name": "...", "email": "...", "situationId": 1 }
@@ -234,8 +237,9 @@ router.put('/:id', async (request: Request, response: Response) => {
 });
 
 // Alterar a senha de um usuário (rota própria, separada da edição dos dados)
+// rota restrita: exige token (cabeçalho Authorization: Bearer <token>)
 // PATCH /users/:id/password   body: { "password": "..." }
-router.patch('/:id/password', async (request: Request, response: Response) => {
+router.patch('/:id/password', verifyToken, async (request: Request, response: Response) => {
   try {
     const id = parseId(request.params.id);
 
@@ -263,10 +267,7 @@ router.patch('/:id/password', async (request: Request, response: Response) => {
       return response.status(404).json({ message: 'Usuário não encontrado' });
     }
 
-    // criptografa a nova senha (custo 10)
-    data.password = await bcrypt.hash(data.password as string, 10);
-
-    // atualiza a senha e salva
+    // atualiza a senha e salva; a entidade criptografa a senha nova (@BeforeUpdate)
     userRepository.merge(user, data);
 
     const updateUser = await userRepository.save(user);

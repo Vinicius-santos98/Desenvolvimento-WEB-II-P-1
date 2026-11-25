@@ -1,5 +1,4 @@
 import { DataSource } from 'typeorm';
-import bcrypt from 'bcryptjs';
 import { Users } from '../entity/users';
 import { Situations } from '../entity/situations';
 
@@ -29,21 +28,23 @@ export default class CreateUsersSeeds {
       return;
     }
 
-    // registros padrão (senha de exemplo "123456", gravada criptografada com custo 10)
-    const users = [
+    // registros padrão (senha de exemplo "123456"). A senha vai em texto puro:
+    // a entidade criptografa sozinha antes de gravar (@BeforeInsert). Por isso o
+    // create(): o hook só roda em objetos da entidade, não em objetos comuns
+    const users = userRepository.create([
       {
         name: 'Usuário Administrador',
         email: 'admin@example.com',
-        password: await bcrypt.hash('123456', 10),
+        password: '123456',
         situationId: situation.id,
       },
       {
         name: 'Usuário Teste',
         email: 'teste@example.com',
-        password: await bcrypt.hash('123456', 10),
+        password: '123456',
         situationId: situation.id,
       },
-    ];
+    ]);
 
     await userRepository.save(users);
 

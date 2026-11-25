@@ -1,6 +1,6 @@
 # Baião P1 — API Node.js + TypeScript
 
-API REST desenvolvida com **Node.js, Express, TypeScript, PostgreSQL, TypeORM, Yup, bcryptjs, slugify e jsonwebtoken (JWT)**, seguindo
+API REST desenvolvida com **Node.js, Express, TypeScript, PostgreSQL, TypeORM, Yup, bcryptjs, slugify, jsonwebtoken (JWT) e Nodemailer**, seguindo
 o diagrama entidade-relacionamento do Projeto P1.
 
 ## Itens da avaliação
@@ -16,9 +16,10 @@ o diagrama entidade-relacionamento do Projeto P1.
 | Seeds | `src/seeds/` (5 seeds), executados por `src/run-seeds.ts` |
 | Services (Pagination) | `src/services/pagination.service.ts`, usado nas 5 listagens |
 | Autenticação | `POST /` com e-mail e senha devolve um token JWT — `src/controllers/auth.ts` + `src/services/auth.service.ts` |
-| Rota restrita | middleware `verifyToken` valida o token — `src/middlewares/auth.middleware.ts`, aplicado em `GET /users` |
-| Recuperar senha | `POST /recover-password` gera uma chave única e devolve o link de troca de senha — `src/controllers/auth.ts` |
-| Testes | `postman/` — collection com 47 requisições e 104 asserções (ver [Testes](#testes-postman)) |
+| Rota restrita | middleware `verifyToken` valida o token — `src/middlewares/auth.middleware.ts`, aplicado em `GET /users`, `POST /users`, `PATCH /users/:id/password` e `GET /validate-token` |
+| Cadastro público | `POST /new-user` cadastra um novo usuário sem token, com a mesma função do `POST /users` — `src/controllers/auth.ts` |
+| Recuperar senha | `POST /recover-password` envia o link com a chave por e-mail; `POST /validate-recover-password` valida a chave; `PUT /update-password` troca a senha e apaga a chave — `src/controllers/auth.ts` + `src/services/email.service.ts` |
+| Testes | `postman/` — collection com 61 requisições e 132 asserções (ver [Testes](#testes-postman)) |
 
 ## Requisitos
 
@@ -71,6 +72,7 @@ src/
   seeds/                     -> dados padrão (situações, usuários, categorias, situações de produto e produtos)
   services/
     auth.service.ts          -> autenticação: confere e-mail/senha (bcrypt) e gera o token JWT
+    email.service.ts         -> envio de e-mail com Nodemailer (credenciais SMTP do .env)
     pagination.service.ts    -> serviço genérico de paginação (reutilizável)
     slug.service.ts          -> gera o slug a partir de um nome (usado no controller e no seed)
     validation.service.ts    -> validação de ID e filtragem de campos do body
@@ -78,7 +80,7 @@ src/
 sql/
   create_database.sql        -> script para criar o banco "node_api"
 postman/
-  API P1 — Baião.postman_collection.json -> 47 requisições com testes automatizados
+  API P1 — Baião.postman_collection.json -> 61 requisições com testes automatizados
 ```
 
 ## Configuração
@@ -106,6 +108,13 @@ postman/
 | `DB_PASSWORD`  | Senha do usuário do banco                     | —            |
 | `DB_DATABASE`  | Nome do banco de dados                        | `node_api`   |
 | `JWT_SECRET`   | Segredo que assina os tokens de login (texto longo e aleatório) | —  |
+| `APP_NAME`     | Nome do aplicativo/empresa que assina os e-mails | `Baião P1` |
+| `EMAIL_ADM`    | E-mail de contato mostrado quando o envio de e-mail falha | — |
+| `EMAIL_FROM`   | Remetente dos e-mails | — |
+| `EMAIL_HOST`   | Servidor SMTP | `sandbox.smtp.mailtrap.io` |
+| `EMAIL_PORT`   | Porta SMTP (`465` usa conexão segura direta; `587`/`2525` usam STARTTLS) | `2525` |
+| `EMAIL_USER`   | Usuário SMTP (no Mailtrap, o *Username* da inbox) | — |
+| `EMAIL_PASS`   | Senha SMTP (no Mailtrap, o *Password* da inbox) | — |
 
 > O arquivo `.env` não é commitado (está no `.gitignore`). Use o `.env.example` como modelo.
 >
@@ -122,7 +131,8 @@ npm install
 # 2. cria o banco
 psql -U postgres -h localhost -c "CREATE DATABASE node_api WITH ENCODING 'UTF8';"
 
-# 3. copie e EDITE o .env preenchendo DB_PASSWORD (senha do PostgreSQL) e JWT_SECRET
+# 3. copie e EDITE o .env preenchendo DB_PASSWORD (senha do PostgreSQL), JWT_SECRET
+#    e as credenciais de e-mail (EMAIL_USER e EMAIL_PASS do Mailtrap)
 cp .env.example .env
 
 # 4. compila
@@ -194,15 +204,25 @@ Os usuários seguem o padrão REST adotado a partir da Aula 14 — o `id` vai di
 |---|---|---|
 | GET | `/users?page=1&limit=10` | Lista paginada (ordem `id` DESC) — **rota restrita, exige token** |
 | GET | `/users/:id` | Retorna um usuário com a situação relacionada (404 se não existir) |
-| POST | `/users` | Cadastra um usuário (201) — a senha é obrigatória só aqui |
+| POST | `/users` | Cadastra um usuário (201) — a senha é obrigatória só aqui — **rota restrita, exige token** (o cadastro público é o `POST /new-user`) |
 | PUT | `/users/:id` | Atualiza um usuário — exige todos os campos (404 se não existir) |
-| PATCH | `/users/:id/password` | Altera só a senha — body: `{ "password": "..." }` (404 se não existir) |
+| PATCH | `/users/:id/password` | Altera só a senha — body: `{ "password": "..." }` (404 se não existir) — **rota restrita, exige token** |
 | DELETE | `/users/:id` | Remove um usuário (404 se não existir) |
 
 A senha **nunca é devolvida** pela API: a coluna é marcada com `select: false` na entidade, e
 as respostas do cadastro e da troca de senha removem o campo antes de responder. Ela é gravada
 **criptografada com bcrypt** (custo 10): o banco guarda só o hash (`$2b$10$...`), nunca a senha.
 A troca de senha tem rota própria (`PATCH`), separada da edição dos dados, que ignora o campo.
+
+Quem criptografa é a própria **entidade** `Users`: o método `hashPassword`, marcado com
+`@BeforeInsert()` e `@BeforeUpdate()`, roda sozinho antes de cada cadastro e atualização. Assim o
+cadastro, a troca de senha, a recuperação de senha e o seed só passam a senha em texto puro.
+Dois cuidados:
+
+- O TypeORM só chama esses métodos em **objetos da entidade**: criados com `repository.create()` ou
+  buscados do banco. Um objeto comum passado direto para `save()` não passa pelo hook.
+- Se a senha já for um hash bcrypt, o método não criptografa de novo. Sem essa checagem, salvar um
+  usuário que foi buscado **com** a senha gravaria o hash do hash, e ele não conseguiria mais entrar.
 
 Além dessas, `GET /test-connection` devolve
 `{ "message": "Conexão com API realizada com sucesso" }` — útil para confirmar que a API está
@@ -213,6 +233,8 @@ no ar depois de publicar num servidor.
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/` | Login — body: `{ "email": "...", "password": "..." }` |
+| GET | `/validate-token` | Diz se o token ainda vale — **exige token**. 200 `{ "message": "Token válido!", "userId": 1 }` |
+| POST | `/new-user` | **Cadastro público** de novo usuário, sem token — mesmo body e mesmas validações do `POST /users` |
 
 ```jsonc
 // POST /   { "email": "admin@example.com", "password": "123456" }
@@ -258,26 +280,38 @@ import { verifyToken } from '../middlewares/auth.middleware';
 router.get('/', verifyToken, async (request, response) => { ... });
 ```
 
-Por enquanto, como na aula, só a listagem de usuários (`GET /users`) é restrita.
+Por enquanto, como nas aulas, são restritas a listagem (`GET /users`), o cadastro (`POST /users`) e
+a troca de senha (`PATCH /users/:id/password`) de usuários, além do `GET /validate-token`.
+
+### Validar o token e cadastro público
+
+- `GET /validate-token` serve para o front-end saber se o token guardado ainda vale (por exemplo, ao
+  abrir o sistema). Quem valida é o próprio `verifyToken`: token ausente, falso ou expirado já recebe
+  **401** antes de chegar na rota. Se o token for válido, a resposta traz o `userId` do dono do token.
+- O `POST /users` passou a exigir token: é o cadastro feito por quem já está logado (um
+  administrador, por exemplo). Quem ainda não tem conta usa o `POST /new-user`, que é público (a
+  opção "cadastre-se" da tela de login).
+- As duas rotas de cadastro usam **a mesma função** (`createUser`, em `src/controllers/users.ts`).
+  Assim as validações, a checagem de e-mail repetido e a criptografia da senha nunca ficam
+  diferentes entre elas.
 
 ### Recuperar senha
 
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/recover-password` | Gera a chave de recuperação e devolve o link para trocar a senha |
+| POST | `/recover-password` | Gera a chave de recuperação e envia por e-mail o link para trocar a senha |
 
 ```jsonc
 // POST /recover-password
 { "email": "admin@example.com", "urlRecoverPassword": "http://localhost:3000/recover-password" }
 
 // 200
-{
-  "message": "Gerado o link para recuperar a senha",
-  "urlRecoverPassword": "http://localhost:3000/recover-password?email=admin%40example.com&key=3ba1837b..."
-}
+{ "message": "E-mail enviado com sucesso. Verifique sua caixa de entrada." }
 ```
 
 - `urlRecoverPassword` é o endereço da página (do front-end) onde o usuário vai digitar a senha nova.
+  A API acrescenta `?email=...&key=...` a esse endereço e envia o link **por e-mail**: a resposta
+  não traz mais o link nem a chave, então só quem tem acesso à caixa de entrada consegue usá-lo.
 - A chave (`key`) tem 64 caracteres: 32 bytes aleatórios gerados com `crypto.randomBytes` e
   convertidos para hexadecimal. Ela fica gravada na coluna `recoverPassword` do usuário, e cada
   pedido novo gera uma chave nova que substitui a anterior.
@@ -286,9 +320,49 @@ Por enquanto, como na aula, só a listagem de usuários (`GET /users`) é restri
 - O e-mail vai codificado no link (`@` vira `%40`, `+` vira `%2B`), e o front-end lê o valor
   original com `URLSearchParams`.
 
-> **Atenção (fase de desenvolvimento):** como na aula, o link volta na própria resposta da API,
-> para facilitar os testes. Num sistema publicado ele deve ser enviado **só por e-mail**; se a
-> resposta trouxer o link, qualquer pessoa que souber um e-mail cadastrado consegue a chave.
+#### O e-mail
+
+O envio fica em `src/services/email.service.ts` (Nodemailer + credenciais SMTP do `.env`). O e-mail
+tem o assunto **Recuperar senha** e o mesmo texto em duas versões: texto puro (quebra de linha com
+`
+`) e HTML (quebra de linha com `<br>`, link clicável). Ele traz o nome do usuário, o link e a
+assinatura com o `APP_NAME`. No HTML, o nome do usuário é escapado (`<` vira `&lt;`), para que um
+nome cadastrado com tags não vire código dentro do e-mail.
+
+Se o envio falhar (credenciais erradas, servidor de e-mail fora do ar ou `.env` incompleto), a API
+responde **500** `E-mail não enviado, tente novamente ou contate <EMAIL_ADM>.`, e o motivo exato
+fica só no log do servidor. Se o servidor de e-mail não responder, a API desiste em 10 segundos.
+
+#### Testando com o Mailtrap
+
+Em desenvolvimento, os e-mails vão para uma caixa de teste do [Mailtrap](https://mailtrap.io/), não
+para o e-mail real do usuário:
+
+1. Crie a conta no Mailtrap (dá para entrar com a conta Google).
+2. Abra **Email Testing → Inboxes → My Inbox → Integration → SMTP** e copie o *Username* e o
+   *Password* para `EMAIL_USER` e `EMAIL_PASS` no `.env`. O host (`sandbox.smtp.mailtrap.io`) e a
+   porta (`2525`) já vêm preenchidos.
+3. Reinicie a API (o `.env` só é lido quando ela sobe), envie o `POST /recover-password` e o
+   e-mail aparece na inbox do Mailtrap.
+
+Para enviar e-mails de verdade, basta trocar as variáveis `EMAIL_*` pelas de um serviço de envio real.
+
+#### Validar a chave e trocar a senha
+
+O link do e-mail leva para a página do front-end, que lê o `email` e a `key` da URL e usa duas rotas:
+
+| Método | Rota | Body | Respostas |
+|---|---|---|---|
+| POST | `/validate-recover-password` | `{ "email": "...", "recoverPassword": "<key>" }` | **200** `A chave de recuperar senha é válida!` · **400** `A chave de recuperar senha é inválida!` |
+| PUT | `/update-password` | `{ "email": "...", "recoverPassword": "<key>", "password": "senha nova" }` | **200** `Senha atualizada com sucesso!` · **400** `A chave de recuperar senha é inválida!` |
+
+- A validação serve para o front-end saber, ao abrir o link, se pode mostrar o formulário de senha
+  nova. Ela não altera nada.
+- As duas rotas procuram o usuário que tem **o e-mail e a chave juntos**. Uma chave certa com o e-mail
+  de outra pessoa é recusada.
+- Ao trocar a senha, a chave é apagada (`recoverPassword` volta a `NULL`): ela **só pode ser usada
+  uma vez**. Um pedido novo de recuperação também gera outra chave e invalida a anterior.
+- A senha nova segue as regras do cadastro (mínimo de 6 caracteres) e é criptografada pela entidade.
 
 ### Requisições externas (CORS)
 
@@ -339,7 +413,10 @@ uma regra aplicada pelo navegador.
 | Login com e-mail inexistente ou senha errada | **401** `Usuário ou senha inválidos` |
 | Recuperar senha sem e-mail, com e-mail inválido ou sem URL | **400** com a lista de regras violadas |
 | Recuperar senha com URL que não é `http`/`https` (ex.: `meusite`) | **400** `O campo URL deve ser um endereço válido (http ou https)` |
-| Recuperar senha com e-mail não cadastrado | **404** `Usuário não encontrado` |
+| Recuperar senha com e-mail não cadastrado | **404** `Usuário não encontrado!` |
+| Validar chave / atualizar senha sem e-mail, sem chave ou (na atualização) com senha de menos de 6 caracteres | **400** com a lista de regras violadas |
+| Validar chave / atualizar senha com chave errada, de outro e-mail ou já usada | **400** `A chave de recuperar senha é inválida!` |
+| Recuperar senha quando o e-mail não pôde ser enviado | **500** `E-mail não enviado, tente novamente ou contate <EMAIL_ADM>.` |
 | Rota restrita sem o cabeçalho `Authorization` | **401** `Necessário enviar o token de autenticação` |
 | Rota restrita com cabeçalho fora do formato `Bearer <token>` | **401** `Token inválido. Use o formato: Bearer <token>` |
 | Rota restrita com token falso, alterado ou expirado | **401** `Token inválido ou expirado` |
@@ -362,7 +439,7 @@ npm run build && npm run seed
 | Tabela | Registros padrão |
 |---|---|
 | `situations` | ativo, inativo, pendente |
-| `users` | Usuário Administrador (`admin@example.com`) e Usuário Teste (`teste@example.com`), ambos com a situação 1 e senha `123456` (gravada com bcrypt) |
+| `users` | Usuário Administrador (`admin@example.com`) e Usuário Teste (`teste@example.com`), ambos com a situação 1 e senha `123456` (criptografada pela entidade) |
 | `product_categories` | eletrônicos, vestuário, alimentos, livros |
 | `product_situations` | disponível, esgotado, descontinuado |
 | `products` | Smartphone Galaxy A55, Camiseta Básica Algodão, Café Torrado e Moído 500g, Livro Clean Code — com descrição, preço e slug |
@@ -398,18 +475,41 @@ existir, lança um `Error` com o total de páginas, tratado no `catch` do contro
 
 ## Testes (Postman)
 
-A pasta `postman/` traz uma collection com **47 requisições e 104 asserções automatizadas**,
-cobrindo o login, a recuperação de senha, o CRUD completo dos 5 recursos e 16 casos de erro (404, 400 de validação, FK
+A pasta `postman/` traz uma collection com **61 requisições e 132 asserções automatizadas**,
+cobrindo o login, a recuperação de senha, o CRUD completo dos 5 recursos, o cadastro público e 25 casos de erro (404, 400 de validação, FK
 inexistente, valor único duplicado, página inválida, tentativa de sobrescrita via `id` e
 login sem dados, com senha errada e com e-mail inexistente, rota restrita sem token, com
-token fora do formato e com token falso, e recuperação de senha sem dados, com URL inválida e com
-e-mail não cadastrado). Na pasta de usuários, depois da troca
+token fora do formato e com token falso, troca de senha sem token, recuperação de senha sem dados,
+com URL inválida e com e-mail não cadastrado, validação da chave sem dados e com chave inválida,
+atualização de senha com chave inválida e com senha curta, cadastro de usuário e validação de token
+sem token, e cadastro público sem dados e com e-mail repetido). Na pasta de usuários, depois da troca
 de senha, a collection confirma que o login passa a aceitar a senha nova e recusa a antiga.
 
 O login da pasta `00 - Geral` usa o usuário do seed (`admin@example.com` / `123456`), e o
-token recebido fica guardado na variável `token` da collection. Logo depois, "Recuperar senha" gera o
-link para o mesmo usuário e guarda a chave na variável `recoverKey`. A listagem de usuários (rota
-restrita) envia esse token na aba **Authorization → Bearer Token** (`{{token}}`). Por isso, ao
+token recebido fica guardado na variável `token` da collection. Logo depois, "Recuperar senha" envia o
+e-mail de recuperação para o `teste@example.com` e confere que a resposta não traz o link nem a chave.
+Essa requisição só passa com o e-mail configurado no `.env` (veja [Testando com o Mailtrap](#testando-com-o-mailtrap)).
+"Validar token" confere que o token do login vale e pertence ao admin. As rotas restritas (cadastro,
+listagem e troca de senha de usuários) enviam esse token na aba **Authorization → Bearer Token**
+(`{{token}}`). No fim da pasta de usuários, "Cadastro público (new-user)" cria um usuário sem
+token, e a requisição seguinte o apaga.
+
+#### Requisições manuais: validar a chave e trocar a senha
+
+A chave só chega por e-mail, então o Runner não tem como obtê-la. Por isso, **"Validar chave de
+recuperação (manual)"** e **"Atualizar senha pela chave (manual)"** são puladas enquanto a variável
+`recoverKey` estiver vazia, e o resultado do Runner continua todo verde. Para testá-las, envie uma por
+uma, **sem o Runner**:
+
+1. Envie **Recuperar senha** (ela limpa a `recoverKey`, porque a chave anterior deixa de valer).
+2. Abra o e-mail no Mailtrap, copie o valor de `key=` do link e cole na variável `recoverKey`
+   (aba **Variables** da collection, coluna *Current value*). Salve.
+3. Envie **Validar chave de recuperação (manual)** → 200.
+4. Envie **Atualizar senha pela chave (manual)** → 200. O teste confere que o login com a senha nova
+   (`nova123`) funciona e limpa a `recoverKey`, porque a chave não vale mais.
+
+Depois disso, o `teste@example.com` passa a ter a senha `nova123`. O login da collection usa o
+`admin@example.com`, então ela continua funcionando. Por isso, ao
 rodar uma pasta sozinha, execute antes o login da pasta `00 - Geral`.
 
 ### Como rodar
@@ -418,7 +518,8 @@ rodar uma pasta sozinha, execute antes o login da pasta `00 - Geral`.
 2. No Postman: **Import** → selecione o arquivo `.json` da pasta `postman/`
 3. Na collection, clique em **Run** → **Run API P1 — Baião**
 
-O resultado esperado é **104 de 104 asserções aprovadas**. Também dá para rodar sem abrir o
+O resultado esperado é **127 de 127 asserções aprovadas** (as 5 asserções das duas
+requisições manuais não entram, porque elas são puladas). Também dá para rodar sem abrir o
 Postman, pelo terminal:
 
 ```bash

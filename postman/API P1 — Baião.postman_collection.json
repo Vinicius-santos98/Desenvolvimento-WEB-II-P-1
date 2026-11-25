@@ -59,7 +59,57 @@
 									"    pm.expect(json.user).to.not.have.property(\"password\");",
 									"});",
 									"// guarda o token: as próximas aulas vão enviá-lo para acessar as rotas protegidas",
-									"pm.collectionVariables.set(\"token\", json.user.token);"
+									"pm.collectionVariables.set(\"token\", json.user.token);",
+									"// guarda o id de quem fez login: \"Validar token\" confere que o token é dele",
+									"pm.collectionVariables.set(\"loggedUserId\", json.user.id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Validar token",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{host}}/validate-token",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"validate-token"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// envia o token do login (aba Authorization > Bearer Token {{token}})",
+									"pm.test(\"Status 200 - token válido\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"const json = pm.response.json();",
+									"pm.test(\"Mensagem de token válido\", function () {",
+									"    pm.expect(json.message).to.eql(\"Token válido!\");",
+									"});",
+									"pm.test(\"Devolve o id do usuário dono do token\", function () {",
+									"    pm.expect(String(json.userId)).to.eql(String(pm.collectionVariables.get(\"loggedUserId\")));",
+									"});"
 								]
 							}
 						}
@@ -72,7 +122,7 @@
 						"header": [],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"admin@example.com\",\n  \"urlRecoverPassword\": \"http://localhost:3000/recover-password\"\n}",
+							"raw": "{\n  \"email\": \"teste@example.com\",\n  \"urlRecoverPassword\": \"http://localhost:3000/recover-password\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -96,26 +146,147 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test(\"Status 200 - link gerado\", function () {",
+									"// precisa do e-mail configurado no .env (Mailtrap): EMAIL_HOST, EMAIL_PORT, EMAIL_USER, EMAIL_PASS",
+									"pm.test(\"Status 200 - e-mail enviado\", function () {",
 									"    pm.response.to.have.status(200);",
 									"});",
 									"const json = pm.response.json();",
-									"pm.test(\"Mensagem de sucesso\", function () {",
-									"    pm.expect(json.message).to.eql(\"Gerado o link para recuperar a senha\");",
+									"pm.test(\"Mensagem pede para verificar a caixa de entrada\", function () {",
+									"    pm.expect(json.message).to.eql(\"E-mail enviado com sucesso. Verifique sua caixa de entrada.\");",
 									"});",
-									"// o link vem como: http://localhost:3000/recover-password?email=...&key=...",
-									"const link = json.urlRecoverPassword;",
-									"const key = (link.match(/[?&]key=([^&]+)/) || [])[1];",
-									"const email = decodeURIComponent((link.match(/[?&]email=([^&]+)/) || [])[1] || \"\");",
-									"pm.test(\"Link usa a URL enviada e traz o e-mail\", function () {",
-									"    pm.expect(link.indexOf(\"http://localhost:3000/recover-password?\")).to.eql(0);",
-									"    pm.expect(email).to.eql(\"admin@example.com\");",
+									"// o link com a chave vai só por e-mail (veja a caixa de entrada do Mailtrap)",
+									"pm.test(\"A resposta não traz o link nem a chave\", function () {",
+									"    pm.expect(json).to.not.have.property(\"urlRecoverPassword\");",
+									"    pm.expect(pm.response.text()).to.not.include(\"key=\");",
 									"});",
-									"pm.test(\"Chave segura com 64 caracteres hexadecimais\", function () {",
-									"    pm.expect(key).to.match(/^[0-9a-f]{64}$/);",
+									"// um pedido novo invalida a chave anterior: limpa a variável recoverKey.",
+									"// Para testar \"Validar chave\" e \"Atualizar senha pela chave\": abra o e-mail no Mailtrap,",
+									"// copie o valor de key= do link e cole na variável recoverKey (aba Variables da collection)",
+									"pm.collectionVariables.set(\"recoverKey\", \"\");"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Validar chave de recuperação (manual)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"teste@example.com\",\n  \"recoverPassword\": \"{{recoverKey}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/validate-recover-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"validate-recover-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// requisição manual: só é enviada depois que você cola a chave do e-mail na variável recoverKey.",
+									"// Sem a chave (por exemplo, rodando a collection inteira no Runner), ela é pulada",
+									"if (!pm.variables.get(\"recoverKey\")) {",
+									"    pm.execution.skipRequest();",
+									"}"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 200 - a chave do e-mail é válida\", function () {",
+									"    pm.response.to.have.status(200);",
 									"});",
-									"// guarda a chave: a próxima etapa (trocar a senha pelo link) vai usá-la",
-									"pm.collectionVariables.set(\"recoverKey\", key);"
+									"pm.test(\"Mensagem de chave válida\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"A chave de recuperar senha é válida!\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Atualizar senha pela chave (manual)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"teste@example.com\",\n  \"recoverPassword\": \"{{recoverKey}}\",\n  \"password\": \"nova123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/update-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"update-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// requisição manual: só é enviada depois que você cola a chave do e-mail na variável recoverKey.",
+									"// Sem a chave (por exemplo, rodando a collection inteira no Runner), ela é pulada",
+									"if (!pm.variables.get(\"recoverKey\")) {",
+									"    pm.execution.skipRequest();",
+									"}"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 200 - senha atualizada\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test(\"Mensagem de senha atualizada\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"Senha atualizada com sucesso!\");",
+									"});",
+									"// confere na prática: o login passa a aceitar a senha nova",
+									"pm.sendRequest({",
+									"    url: pm.variables.get(\"host\") + \"/\",",
+									"    method: \"POST\",",
+									"    header: { \"Content-Type\": \"application/json\" },",
+									"    body: { mode: \"raw\", raw: JSON.stringify({ email: \"teste@example.com\", password: \"nova123\" }) }",
+									"}, function (err, res) {",
+									"    pm.test(\"Login com a senha nova funciona\", function () {",
+									"        pm.expect(err).to.eql(null);",
+									"        pm.expect(res.code).to.eql(200);",
+									"    });",
+									"});",
+									"// a chave só vale uma vez: limpa a variável",
+									"pm.collectionVariables.set(\"recoverKey\", \"\");"
 								]
 							}
 						}
@@ -401,6 +572,16 @@
 							"path": [
 								"users"
 							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
 						}
 					},
 					"response": [],
@@ -410,6 +591,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"// rota restrita: envia o token do login (aba Authorization > Bearer Token {{token}})",
 									"pm.test(\"Status 201 - usuário cadastrado(a)\", function () {",
 									"    pm.response.to.have.status(201);",
 									"});",
@@ -574,6 +756,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"// rota restrita: envia o token do login (aba Authorization > Bearer Token {{token}})",
 									"pm.test(\"Status 200 - senha atualizada\", function () {",
 									"    pm.response.to.have.status(200);",
 									"});",
@@ -606,6 +789,16 @@
 								"users",
 								"{{createdUserId}}",
 								"password"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
 							]
 						}
 					},
@@ -721,6 +914,87 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test(\"Status 200 - registro removido\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Cadastro público (new-user)",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Cadastro Público\",\n  \"email\": \"publico@teste.com\",\n  \"password\": \"123456\",\n  \"situationId\": 1\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/new-user",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"new-user"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// rota pública: cadastro de novo usuário pela tela de login, sem token",
+									"pm.test(\"Status 201 - cadastrado sem token\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"const json = pm.response.json();",
+									"pm.test(\"Resposta traz o registro com id e sem a senha\", function () {",
+									"    pm.expect(json.user.id).to.be.a(\"number\");",
+									"    pm.expect(json.user).to.not.have.property(\"password\");",
+									"});",
+									"// guarda o id para a próxima requisição apagar o usuário de teste",
+									"pm.collectionVariables.set(\"createdPublicUserId\", json.user.id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "Delete do cadastro público",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{host}}/users/{{createdPublicUserId}}",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"users",
+								"{{createdPublicUserId}}"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 200 - usuário do cadastro público removido\", function () {",
 									"    pm.response.to.have.status(200);",
 									"});"
 								]
@@ -1447,6 +1721,16 @@
 							"path": [
 								"users"
 							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
+							]
 						}
 					},
 					"response": [],
@@ -1488,6 +1772,16 @@
 							],
 							"path": [
 								"users"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "string"
+								}
 							]
 						}
 					},
@@ -2009,7 +2303,397 @@
 									"    pm.response.to.have.status(404);",
 									"});",
 									"pm.test(\"Mensagem de usuário não encontrado\", function () {",
-									"    pm.expect(pm.response.json().message).to.eql(\"Usuário não encontrado\");",
+									"    pm.expect(pm.response.json().message).to.eql(\"Usuário não encontrado!\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "401 Editar senha sem token",
+					"request": {
+						"method": "PATCH",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"password\": \"123456\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/users/1/password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"users",
+								"1",
+								"password"
+							]
+						},
+						"auth": {
+							"type": "noauth"
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 401 - trocar senha exige token\", function () {",
+									"    pm.response.to.have.status(401);",
+									"});",
+									"pm.test(\"Mensagem pedindo o token\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"Necessário enviar o token de autenticação\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Validar chave sem dados",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/validate-recover-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"validate-recover-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - campos obrigatórios\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Aponta o e-mail e a chave\", function () {",
+									"    const msg = pm.response.json().message;",
+									"    pm.expect(msg).to.include(\"O campo e-mail é obrigatório\");",
+									"    pm.expect(msg).to.include(\"A chave é obrigatória\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Validar chave inválida",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"admin@example.com\",\n  \"recoverPassword\": \"chave-falsa\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/validate-recover-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"validate-recover-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - chave inválida\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Mensagem de chave inválida\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"A chave de recuperar senha é inválida!\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Atualizar senha com chave inválida",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"admin@example.com\",\n  \"recoverPassword\": \"chave-falsa\",\n  \"password\": \"nova123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/update-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"update-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - chave inválida\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Mensagem de chave inválida\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"A chave de recuperar senha é inválida!\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Atualizar senha curta",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"admin@example.com\",\n  \"recoverPassword\": \"chave-falsa\",\n  \"password\": \"123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/update-password",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"update-password"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - senha nova curta\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Mensagem de mínimo de 6 caracteres\", function () {",
+									"    pm.expect(pm.response.json().message).to.include(\"O campo senha deve ter no mínimo 6 caracteres\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "401 Cadastrar usuário sem token",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Sem Token\",\n  \"email\": \"semtoken@teste.com\",\n  \"password\": \"123456\",\n  \"situationId\": 1\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/users",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"users"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 401 - POST /users exige token\", function () {",
+									"    pm.response.to.have.status(401);",
+									"});",
+									"pm.test(\"Mensagem pedindo o token\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"Necessário enviar o token de autenticação\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "401 Validar token sem token",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{host}}/validate-token",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"validate-token"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 401 - sem token\", function () {",
+									"    pm.response.to.have.status(401);",
+									"});",
+									"pm.test(\"Mensagem pedindo o token\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"Necessário enviar o token de autenticação\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Cadastro público sem dados",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/new-user",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"new-user"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - campos obrigatórios\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Mesmas mensagens do cadastro de usuário\", function () {",
+									"    const msg = pm.response.json().message;",
+									"    pm.expect(msg).to.include(\"O campo nome é obrigatório\");",
+									"    pm.expect(msg).to.include(\"O campo senha é obrigatório\");",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "400 Cadastro público com e-mail repetido",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"E-mail Repetido\",\n  \"email\": \"admin@example.com\",\n  \"password\": \"123456\",\n  \"situationId\": 1\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{host}}/new-user",
+							"host": [
+								"{{host}}"
+							],
+							"path": [
+								"new-user"
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test(\"Status 400 - e-mail já cadastrado\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"pm.test(\"Mensagem de e-mail repetido\", function () {",
+									"    pm.expect(pm.response.json().message).to.eql(\"Já existe um usuário cadastrado com esse e-mail\");",
 									"});"
 								]
 							}
@@ -2081,6 +2765,16 @@
 		},
 		{
 			"key": "recoverKey",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "loggedUserId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "createdPublicUserId",
 			"value": "",
 			"type": "string"
 		}
