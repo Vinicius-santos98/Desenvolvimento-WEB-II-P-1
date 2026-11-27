@@ -19,7 +19,7 @@ o diagrama entidade-relacionamento do Projeto P1.
 | Rota restrita | middleware `verifyToken` valida o token — `src/middlewares/auth.middleware.ts`, aplicado em `GET /users`, `POST /users`, `PATCH /users/:id/password` e `GET /validate-token` |
 | Cadastro público | `POST /new-user` cadastra um novo usuário sem token, com a mesma função do `POST /users` — `src/controllers/auth.ts` |
 | Recuperar senha | `POST /recover-password` envia o link com a chave por e-mail; `POST /validate-recover-password` valida a chave; `PUT /update-password` troca a senha e apaga a chave — `src/controllers/auth.ts` + `src/services/email.service.ts` |
-| Testes | `postman/` — collection com 61 requisições e 132 asserções (ver [Testes](#testes-postman)) |
+| Testes | `postman/` — collection com 61 requisições e 134 asserções (ver [Testes](#testes-postman)) |
 
 ## Requisitos
 
@@ -424,8 +424,20 @@ uma regra aplicada pelo navegador.
 | Falha inesperada | **500** com mensagem genérica (o erro completo vai só para o log do servidor) |
 
 O corpo das requisições passa por uma **whitelist de campos**: um `id` enviado no body é
-descartado, então um `POST` nunca sobrescreve um registro existente. As rotas `GET /users/:id`
-e `GET /products/view/:id` trazem as entidades relacionadas já carregadas.
+descartado, então um `POST` nunca sobrescreve um registro existente. As rotas de usuários e
+de produtos trazem as tabelas relacionadas já carregadas, tanto na listagem quanto na visualização
+por ID:
+
+| Rota | Relação que vem junto |
+|---|---|
+| `GET /users` e `GET /users/:id` | `situation` (id e `nameSituation`) |
+| `GET /products` e `GET /products/view/:id` | `productCategory` e `productSituation` (id e `name`) |
+
+```jsonc
+// GET /users  (cada item de "data")
+{ "id": 1, "name": "Usuário Administrador", "email": "admin@example.com", "situationId": 1,
+  "situation": { "id": 1, "nameSituation": "ativo", ... } }
+```
 
 ## Seeds
 
@@ -457,6 +469,9 @@ do TypeORM — por isso as 5 listagens usam a mesma implementação:
 
 ```ts
 const result = await PaginationService.paginate(repository, page, limit, { id: 'DESC' });
+
+// com tabelas relacionadas (opcional)
+const result = await PaginationService.paginate(repository, page, limit, { id: 'DESC' }, { situation: true });
 ```
 
 | Parâmetro | Descrição | Padrão |
@@ -465,6 +480,10 @@ const result = await PaginationService.paginate(repository, page, limit, { id: '
 | `page` | Página solicitada | `1` |
 | `limit` | Registros por página | `10` |
 | `order` | Ordenação (`FindOptionsOrder`) | `{}` |
+| `relations` | Tabelas relacionadas que vêm junto em cada registro (`FindOptionsRelations`), ex.: `{ productCategory: true, productSituation: true }` | `{}` (nenhuma) |
+
+Com `relations`, o TypeORM busca a tabela relacionada com um `LEFT JOIN` na mesma consulta (não faz uma
+consulta por registro), e a contagem de registros e páginas continua a mesma.
 
 Retorna `{ error, data, currentPage, lastPage, totalRecords }`. Se a página pedida não
 existir, lança um `Error` com o total de páginas, tratado no `catch` do controller.
@@ -475,7 +494,7 @@ existir, lança um `Error` com o total de páginas, tratado no `catch` do contro
 
 ## Testes (Postman)
 
-A pasta `postman/` traz uma collection com **61 requisições e 132 asserções automatizadas**,
+A pasta `postman/` traz uma collection com **61 requisições e 134 asserções automatizadas**,
 cobrindo o login, a recuperação de senha, o CRUD completo dos 5 recursos, o cadastro público e 25 casos de erro (404, 400 de validação, FK
 inexistente, valor único duplicado, página inválida, tentativa de sobrescrita via `id` e
 login sem dados, com senha errada e com e-mail inexistente, rota restrita sem token, com
@@ -518,7 +537,7 @@ rodar uma pasta sozinha, execute antes o login da pasta `00 - Geral`.
 2. No Postman: **Import** → selecione o arquivo `.json` da pasta `postman/`
 3. Na collection, clique em **Run** → **Run API P1 — Baião**
 
-O resultado esperado é **127 de 127 asserções aprovadas** (as 5 asserções das duas
+O resultado esperado é **129 de 129 asserções aprovadas** (as 5 asserções das duas
 requisições manuais não entram, porque elas são puladas). Também dá para rodar sem abrir o
 Postman, pelo terminal:
 

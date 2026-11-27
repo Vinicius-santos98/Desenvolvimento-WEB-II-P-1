@@ -91,10 +91,15 @@ router.get('/', async (request: Request, response: Response) => {
     const page = Number(request.query.page) || 1;
     const limit = Number(request.query.limit) || 10;
 
-    // usa o serviço de paginação
-    const result = await PaginationService.paginate(productRepository, page, limit, {
-      id: 'DESC',
-    });
+    // usa o serviço de paginação, trazendo a categoria e a situação de cada produto
+    // (os dois relacionamentos da tabela products)
+    const result = await PaginationService.paginate(
+      productRepository,
+      page,
+      limit,
+      { id: 'DESC' },
+      { productCategory: true, productSituation: true },
+    );
 
     return response.status(200).json(result);
   } catch (error) {

@@ -654,6 +654,14 @@
 									"});",
 									"pm.test(\"Nenhum usuário da lista traz a senha\", function () {",
 									"    pm.response.json().data.forEach(function (user) { pm.expect(user).to.not.have.property(\"password\"); });",
+									"});",
+									"// Aula 23: a listagem traz a tabela relacionada (situação) em cada usuário",
+									"pm.test(\"Cada usuário traz o objeto situation relacionado\", function () {",
+									"    pm.response.json().data.forEach(function (user) {",
+									"        pm.expect(user.situation).to.be.an(\"object\");",
+									"        pm.expect(user.situation.id).to.eql(user.situationId);",
+									"        pm.expect(user.situation.nameSituation).to.be.a(\"string\");",
+									"    });",
 									"});"
 								]
 							}
@@ -1492,6 +1500,15 @@
 									"    pm.expect(json.currentPage).to.be.a(\"number\");",
 									"    pm.expect(json.lastPage).to.be.a(\"number\");",
 									"    pm.expect(json.totalRecords).to.be.a(\"number\");",
+									"});",
+									"// Aula 23: a listagem traz as duas tabelas relacionadas (categoria e situação) em cada produto",
+									"pm.test(\"Cada produto traz productCategory e productSituation\", function () {",
+									"    pm.response.json().data.forEach(function (product) {",
+									"        pm.expect(product.productCategory.id).to.eql(product.productCategoryId);",
+									"        pm.expect(product.productCategory.name).to.be.a(\"string\");",
+									"        pm.expect(product.productSituation.id).to.eql(product.productSituationId);",
+									"        pm.expect(product.productSituation.name).to.be.a(\"string\");",
+									"    });",
 									"});"
 								]
 							}
